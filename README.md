@@ -1,0 +1,1 @@
+# Akilli-CV-ve-Is-Ilani-Eslestirme
