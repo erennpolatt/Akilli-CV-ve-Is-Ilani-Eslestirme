@@ -14,6 +14,11 @@ from education_analyzer import (
     extract_education_records,
 )
 from skill_analyzer import enrich_skill_profile
+from language_analyzer import detect_languages, extract_language_records
+from certificate_analyzer import detect_certificates, extract_certificate_records
+
+from activity_analyzer import extract_activity_records
+from privacy_analyzer import mask_personal_data, safe_file_name
 
 def clean_text(text):
     text = unicodedata.normalize("NFKC", text)
@@ -28,126 +33,18 @@ def detect_skills(cv_text, skills):
     return list(dict.fromkeys(skill for skill in skills if exact_skill_evidence(lines, skill)))
 
 
-def detect_languages(cv_text):
-    languages = [
-        "İngilizce", "Almanca", "Fransızca",
-        "İspanyolca", "İtalyanca", "Rusça",
-        "Arapça", "Çince", "Japonca",
-        "Korece", "Portekizce", "Felemenkçe",
-        "Türkçe", "Farsça", "Yunanca"
-    ]
-
-    level_pattern = (
-        r"\b(a1|a2|b1|b2|c1|c2|"
-        r"başlangıç|temel|orta|ileri|"
-        r"akıcı|ana dil|anadil)\b"
-    )
-
-    results = []
-
-    for line in cv_text.splitlines():
-        text = clean_text(line)
-
-        for language in languages:
-            pattern = (
-                r"(?<!\w)"
-                + re.escape(clean_text(language))
-                + r"(?!\w)"
-            )
-
-            if re.search(pattern, text):
-                level = re.search(level_pattern, text)
-
-                result = {
-                    "dil": language,
-                    "seviye": (
-                        level.group(1).upper()
-                        if level
-                        else "Belirtilmemiş"
-                    )
-                }
-
-                if result not in results:
-                    results.append(result)
-
-    return results
-
-def detect_certificates(cv_text):
-    certificates = []
-    in_section = False
-
-    headers = [
-        "sertifikalar", "sertifikalarım",
-        "kurslar", "eğitimler ve sertifikalar",
-        "sertifika ve eğitimler",
-        "mesleki yeterlilik belgeleri",
-        "sertifikalar ve belgeler",
-        "kurs ve sertifikalar",
-        "mesleki eğitimler", "belgeler"
-    ]
-
-    stop_headers = [
-        "eğitim", "eğitim bilgileri",
-        "iş deneyimi", "iş deneyimleri",
-        "deneyim", "beceriler",
-        "teknik beceriler", "yetkinlikler",
-        "yabancı diller", "yabancı dil",
-        "projeler", "referanslar",
-        "hakkımda", "iletişim",
-        "kişisel bilgiler", "hobiler",
-        "ilgi alanları", "ek bilgiler",
-        "açıklamalar", "notlar"
-    ]
-
-    keywords = [
-        "sertifika", "katılım belgesi",
-        "mesleki yeterlilik",
-        "başarı belgesi", "eğitim belgesi"
-    ]
-
-    ignored_phrases = [
-        "temsili cv",
-        "örnek cv",
-        "test için",
-        "test amacıyla",
-        "özgeçmiş örneği",
-        "tüm hakları saklıdır"
-    ]
-
-    for line in cv_text.splitlines():
-        line = line.strip()
-
-        if not line:
-            continue
-
-        normalized = clean_text(line).rstrip(":").strip()
-
-        if normalized in headers:
-            in_section = True
-            continue
-
-        if normalized in stop_headers:
-            in_section = False
-            continue
-
-        if any(
-            phrase in normalized
-            for phrase in ignored_phrases
-        ):
-            continue
-
-        if in_section or any(
-            keyword in normalized
-            for keyword in keywords
-        ):
-            if line not in certificates:
-                certificates.append(line)
-
-    return certificates
-
-def hybrid_skill_analysis(cv_text, required_skills):
+def hybrid_skill_analysis(cv_text, required_skills, *, profile=None):
     lines = evidence_lines(cv_text)
-    profile = enrich_skill_profile(cv_text)
+    if profile is None:
+        profile = enrich_skill_profile(cv_text)
+    line_set = set(lines)
+    alias_index = {}
+    for record in profile:
+        key = canonical_skill(record["beceri"])
+        for line in record["kanitlar"]:
+            if line in line_set:
+                alias_index.setdefault(key, line)
+                break
     results = []
     remaining = []
     seen = set()
@@ -160,7 +57,7 @@ def hybrid_skill_analysis(cv_text, required_skills):
         if evidence:
             results.append({"beceri": skill, "durum": "Birebir eslesme", "yontem": "Kelime analizi", "benzerlik": None, "ilgili_cv_metni": evidence})
             continue
-        alias_evidence = next((line for record in profile if canonical_skill(record["beceri"]) == canonical_skill(skill) for line in record["kanitlar"] if line in lines), None)
+        alias_evidence = alias_index.get(canonical_skill(skill))
         if alias_evidence:
             results.append({"beceri": skill, "durum": "Olasi eslesme", "yontem": "Beceri profili", "benzerlik": None, "ilgili_cv_metni": alias_evidence})
         else:
@@ -172,7 +69,7 @@ def hybrid_skill_analysis(cv_text, required_skills):
 
 
 def analyze_cv(file_name, file_data, required_skills):
-    cv_text = read_cv(file_name, file_data)
+    cv_text = mask_personal_data(read_cv(file_name, file_data))
 
     if not cv_text.strip():
         raise ValueError("CV içerisinden okunabilir metin çıkarılamadı.")
@@ -185,11 +82,14 @@ def analyze_cv(file_name, file_data, required_skills):
     experience_records = extract_experience_records(cv_text)
     experience_summary = summarize_experience(experience_records)
     languages = detect_languages(cv_text)
+    language_records = extract_language_records(cv_text)
     certificates = detect_certificates(cv_text)
+    certificate_records = extract_certificate_records(cv_text)
+    activity_records = extract_activity_records(cv_text)
     skill_profile = enrich_skill_profile(cv_text)
 
     skill_results = hybrid_skill_analysis(
-        cv_text, required_skills
+        cv_text, required_skills, profile=skill_profile
     )
 
     exact_skills = [
@@ -208,7 +108,7 @@ def analyze_cv(file_name, file_data, required_skills):
     ]
 
     return {
-        "dosya_adi": file_name,
+        "dosya_adi": safe_file_name(file_name),
         "cv_metni": cv_text,
         "bolumler": sections,
         "egitim": education,
@@ -217,7 +117,10 @@ def analyze_cv(file_name, file_data, required_skills):
         "deneyim_detaylari": experience_records,
         "deneyim_ozeti": experience_summary,
         "yabanci_diller": languages,
+        "yabanci_dil_detaylari": language_records,
         "sertifikalar": certificates,
+        "sertifika_detaylari": certificate_records,
+        "faaliyet_detaylari": activity_records,
         "beceri_profili": skill_profile,
         "toplam_profil_becerisi": len(skill_profile),
         "tespit_edilen_beceriler": exact_skills,

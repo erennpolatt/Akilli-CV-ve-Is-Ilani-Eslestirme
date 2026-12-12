@@ -203,3 +203,46 @@ def test_dynamic_skill_profile_integration():
 
     assert result["toplam_profil_becerisi"] == 3
     assert result["tespit_edilen_beceriler"] == []
+
+
+def test_language_analysis_integration():
+    from cv_analyzer import analyze_cv
+
+    document = Document()
+    document.add_paragraph("YABANCI DİLLER")
+    document.add_paragraph("İngilizce B2, Almanca A1")
+    document.add_paragraph("IELTS 6.5")
+
+    buffer = BytesIO()
+    document.save(buffer)
+    result = analyze_cv("test_cv.docx", buffer.getvalue(), [])
+    records = {item["dil"]: item for item in result["yabanci_dil_detaylari"]}
+
+    assert records["İngilizce"]["seviye"] == "B2"
+    assert records["Almanca"]["seviye"] == "A1"
+    assert records["İngilizce"]["sinavlar"][0]["puan"] == 6.5
+
+
+def test_certificate_analysis_integration():
+    from cv_analyzer import analyze_cv
+
+    document = Document()
+    document.add_paragraph("SERTİFİKALAR")
+    document.add_paragraph("İlk Yardım Sertifikası | Kurum: ABC")
+    buffer = BytesIO()
+    document.save(buffer)
+    result = analyze_cv("test_cv.docx", buffer.getvalue(), [])
+    assert result["sertifikalar"] == ["İlk Yardım Sertifikası"]
+    assert result["sertifika_detaylari"][0]["kurum"] == "ABC"
+
+
+def test_activity_analysis_integration():
+    from cv_analyzer import analyze_cv
+    document = Document()
+    document.add_paragraph('PROJELER')
+    document.add_paragraph('CV sistemi | Rol: Geliştirici | Teknolojiler: Python, SQL')
+    buffer = BytesIO()
+    document.save(buffer)
+    result = analyze_cv('test_cv.docx', buffer.getvalue(), [])
+    assert result['faaliyet_detaylari'][0]['gorev'] == 'Geliştirici'
+    assert result['deneyim_ozeti']['profesyonel_deneyim_ay'] is None

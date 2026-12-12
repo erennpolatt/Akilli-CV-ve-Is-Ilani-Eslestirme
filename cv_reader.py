@@ -1,7 +1,8 @@
 """PDF ve Word formatındaki CV dosyalarını güvenli şekilde okur."""
 
 from io import BytesIO
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from zipfile import ZipFile, BadZipFile
 
 import pymupdf
 from docx import Document
@@ -21,26 +22,70 @@ MAX_PDF_PAGES = 50
 MAX_OCR_PIXELS = 20_000_000
 MAX_OCR_REGIONS = 20
 OCR_DPI = 300
+MAX_WORD_ENTRIES = 1000
+MAX_WORD_UNCOMPRESSED = 64 * 1024 * 1024
+MAX_WORD_MEMBER = 16 * 1024 * 1024
+MAX_TEXT_LENGTH = 500_000
+
+
+class CVReadError(ValueError):
+    pass
+
+
+def validate_word_package(file_data):
+    try:
+        with ZipFile(BytesIO(file_data)) as archive:
+            entries = archive.infolist()
+            if len(entries) > MAX_WORD_ENTRIES:
+                raise CVReadError("Word dosyası güvenli içerik sınırını aşıyor.")
+            names = set()
+            total = 0
+            for entry in entries:
+                name = entry.filename
+                path = PurePosixPath(name)
+                if (name in names or path.is_absolute() or ".." in path.parts
+                        or "\\" in name or ":" in name or entry.flag_bits & 1):
+                    raise CVReadError("Word dosyası güvenli olmayan içerik taşıyor.")
+                names.add(name)
+                total += entry.file_size
+                if entry.file_size > MAX_WORD_MEMBER or total > MAX_WORD_UNCOMPRESSED:
+                    raise CVReadError("Word dosyası açılmış içerik boyutu sınırını aşıyor.")
+            if not {"[Content_Types].xml", "word/document.xml", "_rels/.rels"} <= names:
+                raise CVReadError("Geçerli Word belgesi bulunamadı.")
+    except BadZipFile:
+        raise CVReadError("Word dosyası bozuk veya geçersiz.") from None
+
+
+def validate_text_length(text):
+    if len(text) > MAX_TEXT_LENGTH:
+        raise CVReadError("Belge metin uzunluğu sınırını aşıyor.")
+    return text
 
 
 def validate_file(file_name: str, file_data: bytes) -> str:
     """Dosya formatını, içeriğini ve boyutunu kontrol eder."""
 
+    if not isinstance(file_name, str) or not isinstance(file_data, bytes):
+        raise CVReadError("Geçersiz dosya verisi.")
     extension = Path(file_name).suffix.lower()
 
     if extension not in SUPPORTED_EXTENSIONS:
-        raise ValueError(
+        raise CVReadError(
             "Lütfen PDF veya Word dosyası yükleyiniz."
         )
 
     if not file_data:
-        raise ValueError("Yüklenen dosya boş.")
+        raise CVReadError("Yüklenen dosya boş.")
 
     if len(file_data) > MAX_FILE_SIZE:
-        raise ValueError(
+        raise CVReadError(
             "Dosya boyutu 10 MB sınırını aşamaz."
         )
 
+    if extension == ".pdf" and not file_data.startswith(b"%PDF-"):
+        raise CVReadError("Dosya içeriği PDF formatıyla uyuşmuyor.")
+    if extension == ".docx":
+        validate_word_package(file_data)
     return extension
 
 def extract_page_text(
@@ -183,7 +228,7 @@ def render_ocr_image(
     target_region = page.rect if region is None else region & page.rect
 
     if target_region.is_empty:
-        raise ValueError("Geçersiz OCR görüntü bölgesi.")
+        raise CVReadError("Geçersiz OCR görüntü bölgesi.")
 
     scale = OCR_DPI / 72
 
@@ -194,7 +239,7 @@ def render_ocr_image(
     pixel_count = pixel_rect.width * pixel_rect.height
 
     if pixel_count > MAX_OCR_PIXELS:
-        raise ValueError(
+        raise CVReadError(
             "OCR görüntüsü güvenli piksel sınırını aşıyor."
         )
 
@@ -262,6 +307,7 @@ def extract_pdf_text(file_data: bytes) -> str:
     pages = []
     ocr_languages = None
     ocr_operations = 0
+    text_length = 0
 
     with pymupdf.open(
         stream=file_data,
@@ -269,12 +315,12 @@ def extract_pdf_text(file_data: bytes) -> str:
     ) as document:
 
         if document.needs_pass:
-            raise ValueError(
+            raise CVReadError(
                 "Şifreli PDF dosyaları desteklenmiyor."
             )
 
         if document.page_count > MAX_PDF_PAGES:
-            raise ValueError(
+            raise CVReadError(
                 f"PDF en fazla {MAX_PDF_PAGES} sayfa içerebilir."
             )
 
@@ -288,7 +334,7 @@ def extract_pdf_text(file_data: bytes) -> str:
             )
 
             if ocr_operations + required_operations > MAX_OCR_REGIONS:
-                raise ValueError(
+                raise CVReadError(
                     "Belge OCR işlem sınırını aşıyor."
                 )
 
@@ -322,6 +368,9 @@ def extract_pdf_text(file_data: bytes) -> str:
                         )
 
             if text.strip():
+                text_length += len(text.strip()) + 1
+                if text_length > MAX_TEXT_LENGTH:
+                    raise CVReadError("Belge metin uzunluğu sınırını aşıyor.")
                 pages.append(text.strip())
 
     return "\n".join(pages)
@@ -384,18 +433,18 @@ def read_cv(file_name: str, file_data: bytes) -> str:
         else:
             text = extract_word_text(file_data)
 
-    except ValueError:
+    except CVReadError:
         raise
 
-    except Exception as error:
-        raise ValueError(
+    except Exception:
+        raise CVReadError(
             "Dosya okunamadı veya dosya bozuk."
-        ) from error
+        ) from None
 
     if not text.strip():
-        raise ValueError(
+        raise CVReadError(
             "Dosyada okunabilir metin bulunamadı. "
             "Belge taranmış bir görüntü olabilir."
         )
 
-    return text
+    return validate_text_length(text)
