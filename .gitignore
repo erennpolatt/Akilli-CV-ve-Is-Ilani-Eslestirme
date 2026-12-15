@@ -1,0 +1,27 @@
+# Python önbellek ve derleme dosyaları
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Sanal ortamlar (Virtual Environments)
+.venv/
+venv/
+env/
+ENV/
+
+# Test ve kod kapsamı çıktıları
+.pytest_cache/
+.coverage
+htmlcov/
+
+# SQLite geçici kilit/günlük dosyaları
+# NOT: data/is_ilanlari.db bilerek dışarıda bırakılmadı; ekip arkadaşları hazır veritabanını çekebilir.
+*.db-journal
+*.db-wal
+*.db-shm
+
+# İşletim sistemi ve editör dosyaları
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
