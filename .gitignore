@@ -14,3 +14,7 @@ venv/
 htmlcov/
 uploads/
 models/
+
+.scannerwork/
+coverage.xml
+pip_audit_report.json

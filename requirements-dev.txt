@@ -1,0 +1,6 @@
+-r requirements.txt
+numpy==2.5.4
+pytest==9.2.0
+pytest-cov==7.1.0
+pysonar==1.11.0.6012
+pip-audit==2.10.1
