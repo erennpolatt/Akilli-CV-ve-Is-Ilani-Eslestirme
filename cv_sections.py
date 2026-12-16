@@ -128,17 +128,32 @@ def normalize_heading(text: str) -> str:
     return text
 
 
+def heading_key(text):
+    normalized = normalize_heading(text)
+    return "".join(char for char in unicodedata.normalize("NFD", normalized) if not unicodedata.combining(char))
+
+
 HEADER_LOOKUP = {
-    normalize_heading(header): section
+    key: section
     for section, headers in SECTION_HEADERS.items()
     for header in headers
+    for key in (normalize_heading(header), heading_key(header))
 }
 
 
+def is_email_address(value):
+    if any(char.isspace() for char in value) or value.count("@") != 1:
+        return False
+    local, domain = value.split("@", 1)
+    before_dot, dot, suffix = domain.rpartition(".")
+    return bool(local and before_dot and dot and suffix)
+
+
 def is_contact_information(line):
-    if re.fullmatch(r"(?:(?:e[- ]?posta|email|e-mail)\s*:\s*)?[^\s@]+@[^\s@]+\.[^\s@]+", line, re.I):
+    prefix = re.match(r"^(?:e[- ]?posta|email|e-mail)\s*+:\s*+", line, re.I)
+    if is_email_address(line) or (prefix and is_email_address(line[prefix.end():])):
         return True
-    phone = re.fullmatch(r"(?:telefon|phone|tel|mobile|cep)\s*:\s*([+\d ()-]+)", line, re.I)
+    phone = re.fullmatch(r"(?:telefon|phone|tel|mobile|cep)\s*+:\s*+([+\d ()-]+)", line, re.I)
     return bool(phone and 10 <= len(re.sub(r"\D", "", phone.group(1))) <= 15)
 
 
@@ -146,7 +161,7 @@ def has_contact_context(lines, index):
     for line in lines[index + 1:index + 4]:
         if is_contact_information(line):
             return True
-        if normalize_heading(line) in HEADER_LOOKUP:
+        if heading_key(line) in HEADER_LOOKUP:
             break
     return False
 
@@ -170,18 +185,18 @@ def split_cv_sections(cv_text: str) -> dict[str, list[str]]:
         if re.match(r"^[•●▪◦‣∙*-]\s+", line):
             sections[current_section].append(line)
             continue
-        normalized = normalize_heading(line)
+        normalized = heading_key(line)
         target = HEADER_LOOKUP.get(normalized)
-        if target and not (normalized in {"iletişim", "contact"} and not has_contact_context(lines, index)):
+        if target and not (normalized in {"iletisim", "contact"} and not has_contact_context(lines, index)):
             current_section = target
             continue
         if ":" in line:
             heading, content = line.split(":", 1)
-            key = normalize_heading(heading)
+            key = heading_key(heading)
             target = HEADER_LOOKUP.get(key)
             if current_section in activity_sections and key in {"beceriler", "skills"}:
                 target = None
-            if target and (key not in {"iletişim", "contact"} or is_contact_information(content.strip()) or has_contact_context(lines, index)):
+            if target and (key not in {"iletisim", "contact"} or is_contact_information(content.strip()) or has_contact_context(lines, index)):
                 current_section = target
                 if content.strip():
                     sections[current_section].append(content.strip())
@@ -193,3 +208,28 @@ def split_cv_sections(cv_text: str) -> dict[str, list[str]]:
         else:
             sections[current_section].append(line)
     return sections
+
+
+def split_spaced_separators(text, separators):
+    parts = []
+    start = 0
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if char in separators:
+            parts.append(text[start:index])
+            start = index + 1
+        elif char in '-–—' and index > start and index + 1 < len(text) and text[index - 1].isspace() and text[index + 1].isspace():
+            left = index - 1
+            while left > start and text[left - 1].isspace():
+                left -= 1
+            right = index + 1
+            while right < len(text) and text[right].isspace():
+                right += 1
+            parts.append(text[start:left])
+            start = right
+            index = right
+            continue
+        index += 1
+    parts.append(text[start:])
+    return parts

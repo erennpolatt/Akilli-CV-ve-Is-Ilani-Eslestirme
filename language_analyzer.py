@@ -23,7 +23,7 @@ LANG_PATTERN = re.compile(r'(?<!\w)(?:' + '|'.join(sorted(map(re.escape, LOOKUP)
 LEVELS = {'ana dil':'Ana dil','anadil':'Ana dil','native':'Ana dil','mother tongue':'Ana dil','fluent':'Akıcı','akici':'Akıcı','advanced':'İleri','ileri':'İleri','upper intermediate':'Orta üstü','upper-intermediate':'Orta üstü','intermediate':'Orta','orta':'Orta','beginner':'Başlangıç','başlangiç':'Başlangıç','basic':'Temel','temel':'Temel','elementary':'Temel'}
 LEVEL_PATTERN = re.compile(r'(?<!\w)(?:[abc][12]|' + '|'.join(sorted(map(re.escape, LEVELS), key=len, reverse=True)) + r')(?!\w)')
 NEGATIVE = re.compile(r'\b(?:bilmiyorum|öğrenmek istiyorum|öğreniyorum|öğrenmeyi planliyorum|bilgim yok|do not know|don[’\']t know|want to learn|learning|no knowledge|not fluent|required|şarti)\b')
-EXAM = re.compile(r'\b(ielts|toefl(?:\s+ibt)?|yds|yökdil)\s*[:=–-]?\s*(\d{1,3}(?:[.,]\d+)?)\b')
+EXAM = re.compile(r'\b(ielts|toefl(?:\s++ibt)?|yds|yökdil)\s*+(?:[:=–-]\s*+)?(\d{1,3}(?:[.,]\d+)?)\b')
 
 
 def extract_language_records(cv_text):

@@ -206,7 +206,7 @@ def skill_focus_phrases(text):
         r"^(.+?)\s+(?:gerçekleştirdim|yürüttüm|yönettim|uyguladım|hazırladım|geliştirdim|gerçekleştirdik|yürüttük|yönettik)$",
         r"^(.+?)\s+(?:ettim|yaptım|ettik|yaptık)$",
         r"^(?:used|managed|performed|conducted|developed|prepared|implemented)\s+(.+?)(?:\s+to\s+.+)?$",
-        r"^(?:worked|collaborated)\s+(?:effectively\s+)?with\s+(.+)$",
+        r"^(?:worked|collaborated)\s++(?:effectively\s++)?with\s++(.+)$",
         r"^(?:experienced|skilled|proficient)\s+in\s+(.+)$",
     )
     result = []
@@ -218,14 +218,20 @@ def skill_focus_phrases(text):
         if 1 <= len(phrase.split()) <= 12 and any(c.isalpha() for c in phrase):
             if normalize_skill(phrase) != normalize_skill(text) and phrase not in result:
                 result.append(phrase)
-    gerund = re.match(r"^(.+?)\s+([\wçğıöşü]+?)(yerek|yarak)\s+.+$", text, re.IGNORECASE)
-    if gerund:
-        obj, stem, suffix = gerund.groups()
-        if len(obj.split()) <= 6 and stem.casefold().endswith(("a", "e")):
-            phrase = f"{obj} {stem}{'mek' if suffix.casefold() == 'yerek' else 'mak'}"
-            if phrase not in result:
-                result.append(phrase)
-    collaboration = re.fullmatch(r"(worked|collaborated)\s+(?:effectively\s+)?with\s+(.+)", text, re.IGNORECASE)
+    tokens = list(re.finditer(r"\S+", text))
+    for token in tokens[1:7]:
+        if token.end() == len(text):
+            break
+        gerund = re.fullmatch(r"([\w]+?)(yerek|yarak)", token.group(), re.IGNORECASE)
+        if gerund:
+            stem, suffix = gerund.groups()
+            if stem.casefold().endswith(("a", "e")):
+                obj = text[:token.start()].rstrip()
+                phrase = f"{obj} {stem}{'mek' if suffix.casefold() == 'yerek' else 'mak'}"
+                if phrase not in result:
+                    result.append(phrase)
+            break
+    collaboration = re.fullmatch(r"(worked|collaborated)\s++(?:effectively\s++)?with\s++(.+)", text, re.IGNORECASE)
     if collaboration:
         verb, obj = collaboration.groups()
         if len(obj.split()) <= 8:

@@ -24,9 +24,9 @@ def evidence_lines(cv_text):
             for part in re.split(r"[;!?]+|(?<=\.)\s+|\b(?:ancak|fakat|ama|but|however)\b", line, flags=re.I):
                 part = part.strip()
                 normalized = normalize_skill(part)
-                if not part or is_uncertain_skill(part) or re.search(r"\b(?:not|never|without|will|planning|seeking|required|requirements?|no|yok|yoktur|kullanmadim|yapmadim|bilmiyorum|bilmem|öğreneceğim|öğrenecegim|kullanacağim|planliyorum|istiyorum|değilim|şarti|aranan|aranmaktadir|gereklidir)\b", normalized):
+                if not part or is_uncertain_skill(part) or re.search(r"\b(?:not|never|without|will|planning\s+to|seeking|required|requirements?|no|yok|yoktur|kullanmadim|yapmadim|bilmiyorum|bilmem|öğreneceğim|öğrenecegim|kullanacağim|planliyorum|istiyorum|değilim|şarti|aranan|aranmaktadir|gereklidir)\b", normalized):
                     continue
-                if re.search(r"https?://|\S+@\S+", part):
+                if re.search(r"https?://|\S@\S", part):
                     continue
                 if part not in seen:
                     seen.add(part)
