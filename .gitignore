@@ -1,3 +1,19 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.env
+.env.*
+.vscode/
+.idea/
+*.pdf
+*.docx
+*.log
+.coverage
+htmlcov/
+uploads/
+models/
 # Python önbellek ve derleme dosyaları
 __pycache__/
 *.py[cod]
