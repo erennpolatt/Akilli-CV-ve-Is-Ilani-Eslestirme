@@ -1,4 +1,5 @@
 import re
+from cv_sections import split_spaced_separators
 import unicodedata
 
 
@@ -124,10 +125,7 @@ def detect_institutions(cv_text):
         if not line:
             continue
 
-        parts = re.split(
-            r"\s+[-–—]\s+|[|;]",
-            line,
-        )
+        parts = split_spaced_separators(line, "|;")
 
         for part in parts:
             candidate = part.strip(" \t•*-")
@@ -234,7 +232,7 @@ def detect_departments(cv_text):
 
     for line in education_evidence_lines(cv_text):
         explicit = re.match(
-            r"^(?:bölüm|program|department|major|field of study)\s*:\s*(.+)$",
+            r"^(?:bölüm|program|department|major|field of study)\s*+:\s*+(.+)$",
             line, re.IGNORECASE,
         )
         institutions = detect_institutions(line)

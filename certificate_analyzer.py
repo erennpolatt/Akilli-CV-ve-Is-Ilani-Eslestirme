@@ -10,7 +10,7 @@ def normalize(text):
 
 CREDENTIAL = r'\b(?:sertifika\w*|certificate\w*|certification\w*|katilim belgesi|başari belgesi|eğitim belgesi|mesleki yeterlilik\w*|ruhsat\w*|ehliyet\w*|professional licen[cs]e|qualification certificate)\b'
 UNCERTAIN = r'\b(?:almadim|almayi planliyorum|almak istiyorum|henüz|yok|yoktur|değilim|planliyorum|hedefliyorum|required|requirement|planning|want to|not certified|no certificate|not completed|will obtain)\b'
-META = re.compile(r'^(kurum|veren kurum|issuer|issued by|provider|tarih|date|issue date|veriliş tarihi|geçerlilik tarihi|son geçerlilik tarihi|expiry|expiration date|valid until)\s*:\s*(.+)$', re.I)
+META = re.compile(r'^(kurum|veren kurum|issuer|issued by|provider|tarih|date|issue date|veriliş tarihi|geçerlilik tarihi|son geçerlilik tarihi|expiry|expiration date|valid until)\s*+:\s*+(.+)$', re.I)
 
 
 def credential_type(text, section):
