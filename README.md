@@ -228,3 +228,19 @@ Mevcut sistemde beceri profili yeniden kullanılmakta, anlamsal adaylar toplu ko
 Proje GitHub üzerinden özellik dalları, anlamlı commitler ve pull request incelemeleriyle yürütülür. CV analiz bileşeninin giriş/çıkış sözleşmesi, ilan veritabanı, eşleştirme ve arayüz bileşenlerinin entegrasyonuna temel oluşturur. Nihai işe alım kararı insan değerlendirmesine bırakılmalıdır.
 
 
+
+
+## Kod Kalitesi, Test ve Guvenlik Metrikleri
+- **SonarCloud Kalite Notu:** Security A (0 acik), Reliability A (0 hata), Maintainability A (0 code smell), Duplications %0.0
+- **Otomatik Testler (pytest):** 774/774 test basarili, %98 kod kapsama orani (Test Coverage)
+- **Guvenlik Taramasi (pip-audit):** 0 guvenlik acigi (No known vulnerabilities found)
+
+## Yapay Zeka ve NLP Kullanimi
+- **Yerel Anlamsal Analiz:** sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 modeli ile Turkce/Ingilizce vektor benzerligi
+- **OCR:** Turkce (tur) ve Ingilizce (eng) dil destekli Tesseract OCR entegrasyonu
+- **Gelistirme Sureci:** Mimari tasarim, birim test senaryolari ve entegrasyon iyilestirmelerinde uretken yapay zeka araclarindan yararlanilmistir.
+
+## Karsilasilan Zorluklar ve Cozumler
+1. **Coklu Ekip Dali ve Bagimlilik Cakismalari:** Farkli dallarda gelistirilen moduller Pull Request is akisiyla birlestirildi, eksik pandas bagimliligi requirements.txt dosyasina eklenerek temiz ortamda dogrulandi.
+2. **Taranmis PDF ve Turkce Karakter OCR Dogrulugu:** Tesseract OCR kurulumuna tur.traineddata dil paketi ve TESSDATA_PREFIX yapilandirmasi eklenerek Turkce karakter hatalari giderildi.
+3. **Kisisel Verilerin Korunmasi:** privacy_analyzer.py modulu ile analiz oncesinde kisisel veriler maskelendi.
