@@ -14,6 +14,10 @@ venv/
 htmlcov/
 uploads/
 models/
+
+.scannerwork/
+coverage.xml
+pip_audit_report.json
 # Python önbellek ve derleme dosyaları
 __pycache__/
 *.py[cod]

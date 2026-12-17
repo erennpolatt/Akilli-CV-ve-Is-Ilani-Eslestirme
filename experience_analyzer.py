@@ -1,4 +1,5 @@
 import re
+from cv_sections import split_spaced_separators
 import unicodedata
 from datetime import date
 
@@ -130,19 +131,19 @@ def detect_employment_identity(line):
         "pozisyon": None,
     }
 
-    parts = re.split(r"\s+[–—-]\s+|\|", line)
+    parts = split_spaced_separators(line, "|")
 
     for part in parts:
         part = part.strip()
 
         company = re.match(
-            r"^(?:şirket|kurum|işveren|company|employer|organization)\s*:\s*(.+)$",
+            r"^(?:şirket|kurum|işveren|company|employer|organization)\s*+:\s*+(.+)$",
             part,
             re.IGNORECASE,
         )
 
         position = re.match(
-            r"^(?:pozisyon|görev|unvan|position|role|job title)\s*:\s*(.+)$",
+            r"^(?:pozisyon|görev|unvan|position|role|job title)\s*+:\s*+(.+)$",
             part,
             re.IGNORECASE,
         )
