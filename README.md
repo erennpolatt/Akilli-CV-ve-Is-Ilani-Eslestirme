@@ -17,6 +17,14 @@ tesseract --list-langs
 python -m pytest -q
 ```
 
+### Tesseract OCR ve Türkçe Dil Paketi Kurulumu (Windows)
+
+Taranmış PDF'lerin ve Türkçe karakter içeren görsellerin okunabilmesi (OCR) için Tesseract'ın bilgisayarda kurulu olması gerekir:
+
+1. **Tesseract OCR'ı kur:**
+   ```powershell
+   winget install --id UB-Mannheim.TesseractOCR -e
+   
 Geliştirme ortamında Python 3.14 kullanılmıştır. Bağımlılıkların kesin sürümleri çalışan ortamdan doğrulanmalıdır. Anlamsal analiz modeli `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` ilk kullanımda indirilir (önbellekte yoksa internet gerekir). Sonraki analizler yerel modelle yapılır; ücretli bir harici CV analiz API'si kullanılmaz.
 
 ## Modüller
