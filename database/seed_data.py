@@ -1,7 +1,7 @@
 """Örnek iş ilanlarını SQLite veritabanına yükleyen idempotent seed scripti.
 
 Bu script tekrar tekrar çalıştırılsa bile aynı `(baslik, sirket)` ikilisine sahip
-ilanları yeniden eklemez; yalnızca veritabanında henüz bulunmayan ilanları kaydeder.
+ilanları yeniden eklemez. Eski örneklerin boş kriterlerini bir defa tamamlar.
 Bilişim, mühendislik, sağlık, finans, eğitim, perakende/hizmet ve teknik mesleklerden
 toplam 35 gerçekçi Türkçe iş ilanı içerir.
 
@@ -13,6 +13,8 @@ Kullanım:
 
 from __future__ import annotations
 
+import logging
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Union
@@ -24,10 +26,12 @@ if str(PROJE_KOK_DIZINI) not in sys.path:
 
 from database.db_manager import (
     VARSAYILAN_DB_YOLU,
+    ORNEK_GECISI_BEKLIYOR,
+    SEMA_SURUMU,
+    _dilleri_jsona_cevir,
+    _eslesen_ilanlar,
+    _yazma_islemi,
     ilan_ekle,
-    ilan_mevcut_mu,
-    tum_ilanlari_liste_getir,
-    veritabanini_olustur,
 )
 
 ORNEK_IS_ILANLARI: List[Dict[str, Any]] = [
@@ -986,51 +990,67 @@ ORNEK_IS_ILANLARI: List[Dict[str, Any]] = [
 ]
 
 
+# PR #1'de dağıtılan 20 örnek, bu listenin ilk 20 kaydıdır.
+_ESKI_ORNEK_SAYISI = 20
+_ESKI_ALANLAR = (
+    "baslik", "sirket", "departman", "lokasyon", "calisma_sekli",
+    "deneyim_seviyesi", "min_deneyim_yil", "egitim_seviyesi",
+    "gereken_yetenekler", "tercih_edilen_yetenekler", "aciklama", "maas_araligi",
+)
+
+
+def _eski_ornegi_tamamla(
+    db: sqlite3.Connection, satir: Dict[str, Any], ilan: Dict[str, Any]
+) -> None:
+    """Yalnızca eski içeriği doğrulanan, altı kriteri de boş örnekleri zenginleştir."""
+    if any(satir[alan] != ilan[alan] for alan in _ESKI_ALANLAR):
+        return
+    db.execute(
+        """UPDATE is_ilanlari SET
+            kabul_edilen_egitim_bolumleri = :kabul_edilen_egitim_bolumleri,
+            kabul_edilen_pozisyonlar = :kabul_edilen_pozisyonlar,
+            min_ilgili_deneyim_ay = :min_ilgili_deneyim_ay,
+            gereken_diller = :gereken_diller,
+            gereken_sertifikalar = :gereken_sertifikalar,
+            kritik_kriterler = :kritik_kriterler
+        WHERE id = :id
+            AND kabul_edilen_egitim_bolumleri IS NULL
+            AND kabul_edilen_pozisyonlar IS NULL AND min_ilgili_deneyim_ay = 0
+            AND gereken_diller IS NULL AND gereken_sertifikalar IS NULL
+            AND kritik_kriterler IS NULL""",
+        {**ilan, "id": satir["id"], "gereken_diller": _dilleri_jsona_cevir(ilan["gereken_diller"])},
+    )
+
+
 def ornek_ilanlari_yukle(
     db_yolu: Union[str, Path] = VARSAYILAN_DB_YOLU,
 ) -> Dict[str, int]:
-    """35 örnek iş ilanını veritabanına idempotent biçimde ekler.
+    """Örnekleri tek işlemde yükle. Önceden var olan ilanları tekrar ekleme.
 
-    Aynı başlık ve şirket adına sahip ilan zaten mevcutsa atlanır.
-
-    Returns:
-        {"eklenen": int, "atlanan": int, "toplam": int}
+    atlanan, yeni satır eklenmeyen örneklerin sayısıdır. Eski örneklerin
+    kriterlerinin tamamlanması bu sayıyı değiştirmez.
     """
-    veritabanini_olustur(db_yolu)
-
     eklenen = 0
-    atlanan = 0
+    with _yazma_islemi(db_yolu) as db:
+        gecis = db.execute("PRAGMA user_version").fetchone()[0] == ORNEK_GECISI_BEKLIYOR
+        for sira, ilan in enumerate(ORNEK_IS_ILANLARI):
+            kayitlar = _eslesen_ilanlar(db, ilan["baslik"], ilan["sirket"])
+            if not kayitlar:
+                ilan_ekle(**ilan, baglanti=db)
+                eklenen += 1
+            elif gecis and sira < _ESKI_ORNEK_SAYISI:
+                if len(kayitlar) == 1:
+                    _eski_ornegi_tamamla(db, dict(kayitlar[0]), ilan)
+                else:
+                    logging.getLogger(__name__).warning(
+                        "Birden fazla ilan eşleşti. Kriterler değiştirilmedi. %s / %s",
+                        ilan["baslik"], ilan["sirket"],
+                    )
 
-    for ilan in ORNEK_IS_ILANLARI:
-        if ilan_mevcut_mu(ilan["baslik"], ilan["sirket"], db_yolu=db_yolu):
-            atlanan += 1
-            continue
-
-        ilan_ekle(
-            baslik=ilan["baslik"],
-            sirket=ilan["sirket"],
-            departman=ilan["departman"],
-            lokasyon=ilan["lokasyon"],
-            calisma_sekli=ilan["calisma_sekli"],
-            deneyim_seviyesi=ilan["deneyim_seviyesi"],
-            min_deneyim_yil=ilan["min_deneyim_yil"],
-            egitim_seviyesi=ilan.get("egitim_seviyesi"),
-            gereken_yetenekler=ilan["gereken_yetenekler"],
-            tercih_edilen_yetenekler=ilan.get("tercih_edilen_yetenekler"),
-            aciklama=ilan["aciklama"],
-            maas_araligi=ilan["maas_araligi"],
-            kabul_edilen_egitim_bolumleri=ilan.get("kabul_edilen_egitim_bolumleri"),
-            kabul_edilen_pozisyonlar=ilan.get("kabul_edilen_pozisyonlar"),
-            min_ilgili_deneyim_ay=ilan.get("min_ilgili_deneyim_ay", 0),
-            gereken_diller=ilan.get("gereken_diller"),
-            gereken_sertifikalar=ilan.get("gereken_sertifikalar"),
-            kritik_kriterler=ilan.get("kritik_kriterler"),
-            db_yolu=db_yolu,
-        )
-        eklenen += 1
-
-    toplam = len(tum_ilanlari_liste_getir(sadece_aktif=False, db_yolu=db_yolu))
-    return {"eklenen": eklenen, "atlanan": atlanan, "toplam": toplam}
+        if gecis:
+            db.execute(f"PRAGMA user_version = {SEMA_SURUMU}")
+        toplam = db.execute("SELECT COUNT(*) FROM is_ilanlari").fetchone()[0]
+    return {"eklenen": eklenen, "atlanan": len(ORNEK_IS_ILANLARI) - eklenen, "toplam": toplam}
 
 
 if __name__ == "__main__":

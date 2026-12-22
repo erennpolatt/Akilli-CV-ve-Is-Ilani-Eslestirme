@@ -7,8 +7,10 @@ iş ilanlarına tek satırlık temiz fonksiyonlarla ulaşabilmesi için tasarlan
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
@@ -59,31 +61,30 @@ CREATE TABLE IF NOT EXISTS is_ilanlari (
     lokasyon TEXT NOT NULL,
     calisma_sekli TEXT NOT NULL,
     deneyim_seviyesi TEXT NOT NULL,
-    min_deneyim_yil INTEGER NOT NULL DEFAULT 0,
+    min_deneyim_yil INTEGER NOT NULL DEFAULT 0
+        CHECK (typeof(min_deneyim_yil) = 'integer' AND min_deneyim_yil >= 0),
     egitim_seviyesi TEXT,
     gereken_yetenekler TEXT NOT NULL,
     tercih_edilen_yetenekler TEXT,
     aciklama TEXT NOT NULL,
     maas_araligi TEXT,
-    aktif_mi INTEGER NOT NULL DEFAULT 1,
+    aktif_mi INTEGER NOT NULL DEFAULT 1 CHECK (aktif_mi IN (0, 1)),
     olusturulma_tarihi TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     kabul_edilen_egitim_bolumleri TEXT,
     kabul_edilen_pozisyonlar TEXT,
-    min_ilgili_deneyim_ay INTEGER NOT NULL DEFAULT 0,
+    min_ilgili_deneyim_ay INTEGER NOT NULL DEFAULT 0
+        CHECK (typeof(min_ilgili_deneyim_ay) = 'integer' AND min_ilgili_deneyim_ay >= 0),
     gereken_diller TEXT,
     gereken_sertifikalar TEXT,
-    kritik_kriterler TEXT
+    kritik_kriterler TEXT,
+    CHECK (min_ilgili_deneyim_ay = 0 OR
+           length(trim(coalesce(kabul_edilen_pozisyonlar, ''))) > 0)
 );
 """
 
-EK_SUTUN_TANIMLARI: Tuple[Tuple[str, str], ...] = (
-    ("kabul_edilen_egitim_bolumleri", "TEXT"),
-    ("kabul_edilen_pozisyonlar", "TEXT"),
-    ("min_ilgili_deneyim_ay", "INTEGER NOT NULL DEFAULT 0"),
-    ("gereken_diller", "TEXT"),
-    ("gereken_sertifikalar", "TEXT"),
-    ("kritik_kriterler", "TEXT"),
-)
+# 0 = eski şema, 1 = kısıtlar hazır ve eski örnekler işlenecek, 2 = güncel.
+ORNEK_GECISI_BEKLIYOR = 1
+SEMA_SURUMU = 2
 
 
 def _turkce_kucuk_harf(metin: Optional[str]) -> str:
@@ -216,17 +217,94 @@ def _zorunlu_metinleri_dogrula(alanlar: Mapping[str, str]) -> None:
             raise ValueError(f"{alan} alanı boş bırakılamaz.")
 
 
-def _eksik_sutunlari_ekle(baglanti: sqlite3.Connection) -> None:
-    """Eski 15 sütunlu veritabanlarına yeni 6 sütunu veri kaybı olmadan ekler."""
-    mevcut_sutunlar = {
-        satir[1]
-        for satir in baglanti.execute("PRAGMA table_info(is_ilanlari)").fetchall()
+def _beceri_var(metin: Optional[str], aranan: str) -> bool:
+    """Yalnızca tam liste öğesini eşleştir. C++, C# ve .NET gibi adları koru."""
+    def anahtar(ad: str) -> str:
+        # SQL, API ve Power BI gibi teknik adlarda I/i farkını da kaldır.
+        return _turkce_kucuk_harf(ad).replace("ı", "i")
+
+    hedef = anahtar(aranan)
+    return any(anahtar(ad) == hedef for ad in yetenekleri_listele(metin))
+
+
+def _eski_tabloyu_tasi(db: sqlite3.Connection) -> None:
+    """Bilinen iki şemayı CHECK kurallarıyla yeniden kur. Özel şemaya dokunma."""
+    eski = [tuple(r[1:]) for r in db.execute("PRAGMA table_xinfo(is_ilanlari)")]
+    # table_xinfo, kullanıcının eklediği CHECK veya COLLATE kurallarını göstermez.
+    tanim = db.execute("SELECT sql FROM sqlite_master WHERE name = 'is_ilanlari'").fetchone()[0]
+    if re.search(r"\b(CHECK|COLLATE|CONFLICT|STRICT)\b", tanim, re.IGNORECASE):
+        raise ValueError("Özel tablo kuralları için elle geçiş gerekli.")
+    if db.execute("PRAGMA index_list(is_ilanlari)").fetchone() or db.execute(
+        "PRAGMA foreign_key_list(is_ilanlari)"
+    ).fetchone():
+        raise ValueError("Özel indeks veya yabancı anahtar için elle geçiş gerekli.")
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_sequence'").fetchone():
+        raise ValueError("Otomatik kimlik alanı olmayan tablo için elle geçiş gerekli.")
+    onceki_id = db.execute(
+        "SELECT seq FROM sqlite_sequence WHERE name = 'is_ilanlari'"
+    ).fetchone()
+    db.execute("ALTER TABLE is_ilanlari RENAME TO onceki_ilanlar")
+    db.execute(IS_ILANLARI_TABLO_SQL)
+    yeni = [tuple(r[1:]) for r in db.execute("PRAGMA table_xinfo(is_ilanlari)")]
+    if eski == yeni[:15]:
+        db.execute(
+            """INSERT INTO is_ilanlari (
+                id, baslik, sirket, departman, lokasyon, calisma_sekli,
+                deneyim_seviyesi, min_deneyim_yil, egitim_seviyesi,
+                gereken_yetenekler, tercih_edilen_yetenekler, aciklama,
+                maas_araligi, aktif_mi, olusturulma_tarihi
+            ) SELECT * FROM onceki_ilanlar"""
+        )
+    elif eski == yeni:
+        db.execute("INSERT INTO is_ilanlari SELECT * FROM onceki_ilanlar")
+    else:
+        raise ValueError("Bilinmeyen ilan şeması. Otomatik geçiş iptal edildi.")
+
+    db.execute("DROP TABLE onceki_ilanlar")
+    # Silinmiş en yüksek ID, geçişten sonra başka bir ilana verilmesin.
+    if onceki_id:
+        db.execute(
+            "UPDATE sqlite_sequence SET seq = max(seq, ?) WHERE name = 'is_ilanlari'",
+            (onceki_id[0],),
+        )
+    db.execute(f"PRAGMA user_version = {ORNEK_GECISI_BEKLIYOR}")
+
+
+def _semayi_hazirla(db: sqlite3.Connection) -> None:
+    surum = db.execute("PRAGMA user_version").fetchone()[0]
+    if surum < 0 or surum > SEMA_SURUMU:
+        raise ValueError("Desteklenmeyen veritabanı sürümü.")
+    if surum in (ORNEK_GECISI_BEKLIYOR, SEMA_SURUMU):
+        # Başka bir aracın aynı sürüm numarasını kullanması geçişi atlatmasın.
+        kayit = db.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'is_ilanlari'"
+        ).fetchone()
+        beklenen = IS_ILANLARI_TABLO_SQL.replace("IF NOT EXISTS ", "").strip().rstrip(";")
+        if not kayit or kayit[0].split() != beklenen.split():
+            raise ValueError("Veritabanı sürümü ile ilan tablosu uyuşmuyor.")
+        return
+
+    nesneler = {
+        (r[0], r[1]) for r in db.execute(
+            "SELECT type, name FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'"
+        )
     }
-    for sutun_adi, sutun_tipi in EK_SUTUN_TANIMLARI:
-        if sutun_adi not in mevcut_sutunlar:
-            baglanti.execute(
-                f"ALTER TABLE is_ilanlari ADD COLUMN {sutun_adi} {sutun_tipi}"
-            )
+    if not nesneler:
+        db.execute(IS_ILANLARI_TABLO_SQL)
+        db.execute(f"PRAGMA user_version = {SEMA_SURUMU}")
+    elif nesneler == {("table", "is_ilanlari")}:
+        _eski_tabloyu_tasi(db)
+    else:
+        raise ValueError("Özel veritabanı nesneleri için elle geçiş gerekli.")
+
+
+@contextmanager
+def _yazma_islemi(db_yolu: Union[str, Path]) -> Iterator[sqlite3.Connection]:
+    """Şema ve verileri tek işlemde yaz. Herhangi bir hatada hepsini geri al."""
+    with closing(baglanti_olustur(db_yolu)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        _semayi_hazirla(db)
+        yield db
 
 
 def baglanti_olustur(
@@ -238,6 +316,7 @@ def baglanti_olustur(
     baglanti = sqlite3.connect(yol)
     baglanti.row_factory = sqlite3.Row
     baglanti.create_function("TR_LOWER", 1, _turkce_kucuk_harf)
+    baglanti.create_function("BECERI_VAR", 2, _beceri_var)
     return baglanti
 
 
@@ -245,12 +324,18 @@ def veritabanini_olustur(
     db_yolu: Union[str, Path] = VARSAYILAN_DB_YOLU,
 ) -> Path:
     """Veritabanı dosyasını oluşturur ve eksik yeni sütunlar varsa tabloyu günceller."""
-    yol = Path(db_yolu)
-    with baglanti_olustur(yol) as baglanti:
-        baglanti.execute(IS_ILANLARI_TABLO_SQL)
-        _eksik_sutunlari_ekle(baglanti)
-        baglanti.commit()
-    return yol
+    with _yazma_islemi(db_yolu):
+        return Path(db_yolu)
+
+
+def _eslesen_ilanlar(db: sqlite3.Connection, baslik: str, sirket: str) -> List[sqlite3.Row]:
+    """İki satır tekil bir eşleşmeyi belirsiz bir eşleşmeden ayırmaya yeter."""
+    return db.execute(
+        """SELECT * FROM is_ilanlari
+           WHERE TR_LOWER(baslik) = TR_LOWER(?)
+             AND TR_LOWER(sirket) = TR_LOWER(?) LIMIT 2""",
+        (baslik.strip(), sirket.strip()),
+    ).fetchall()
 
 
 def ilan_mevcut_mu(
@@ -259,16 +344,8 @@ def ilan_mevcut_mu(
     db_yolu: Union[str, Path] = VARSAYILAN_DB_YOLU,
 ) -> bool:
     """Aynı başlık ve şirket adına sahip bir ilanın veritabanında olup olmadığını kontrol eder."""
-    sorgu = """
-        SELECT 1
-        FROM is_ilanlari
-        WHERE TR_LOWER(baslik) = TR_LOWER(?)
-          AND TR_LOWER(sirket) = TR_LOWER(?)
-        LIMIT 1
-    """
-    with baglanti_olustur(db_yolu) as baglanti:
-        kayit = baglanti.execute(sorgu, (baslik.strip(), sirket.strip())).fetchone()
-    return kayit is not None
+    with closing(baglanti_olustur(db_yolu)) as db:
+        return bool(_eslesen_ilanlar(db, baslik, sirket))
 
 
 def ilan_ekle(
@@ -292,10 +369,12 @@ def ilan_ekle(
     gereken_sertifikalar: Optional[Union[str, Sequence[str]]] = None,
     kritik_kriterler: Optional[Union[str, Sequence[str]]] = None,
     db_yolu: Union[str, Path] = VARSAYILAN_DB_YOLU,
+    *,
+    baglanti: Optional[sqlite3.Connection] = None,
 ) -> int:
-    """Veritabanına yeni bir iş ilanı ekler ve oluşturulan ilanın ID değerini döndürür."""
+    """Yeni ilanın ID değerini döndürür. Bağlantı verilirse işlemi çağıran yönetir."""
     temiz_deneyim_yil = _tam_sayi_dogrula(min_deneyim_yil, "min_deneyim_yil")
-    if isinstance(aktif_mi, bool) or aktif_mi not in (0, 1):
+    if isinstance(aktif_mi, bool) or not isinstance(aktif_mi, int) or aktif_mi not in (0, 1):
         raise ValueError("aktif_mi yalnızca 0 veya 1 olabilir.")
 
     temiz_gereken = _yetenek_metnine_cevir(gereken_yetenekler)
@@ -347,9 +426,9 @@ def ilan_ekle(
         )
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """
-    veritabanini_olustur(db_yolu)
-    with baglanti_olustur(db_yolu) as baglanti:
-        imlec = baglanti.execute(
+    islem = nullcontext(baglanti) if baglanti is not None else _yazma_islemi(db_yolu)
+    with islem as db:
+        imlec = db.execute(
             sorgu,
             (
                 baslik.strip(),
@@ -373,7 +452,6 @@ def ilan_ekle(
                 temiz_kritik,
             ),
         )
-        baglanti.commit()
         return int(imlec.lastrowid)
 
 
@@ -387,7 +465,7 @@ def tum_ilanlari_getir(
         sorgu += " WHERE aktif_mi = 1"
     sorgu += " ORDER BY id ASC"
 
-    with baglanti_olustur(db_yolu) as baglanti:
+    with closing(baglanti_olustur(db_yolu)) as baglanti:
         return pd.read_sql_query(sorgu, baglanti)
 
 
@@ -401,7 +479,7 @@ def tum_ilanlari_liste_getir(
         sorgu += " WHERE aktif_mi = 1"
     sorgu += " ORDER BY id ASC"
 
-    with baglanti_olustur(db_yolu) as baglanti:
+    with closing(baglanti_olustur(db_yolu)) as baglanti:
         satirlar = baglanti.execute(sorgu).fetchall()
     return [dict(satir) for satir in satirlar]
 
@@ -412,7 +490,7 @@ def id_ile_ilan_getir(
 ) -> Optional[Dict[str, Any]]:
     """Verilen ID'ye sahip tek bir iş ilanını sözlük olarak döndürür (yoksa None)."""
     sorgu = "SELECT * FROM is_ilanlari WHERE id = ?"
-    with baglanti_olustur(db_yolu) as baglanti:
+    with closing(baglanti_olustur(db_yolu)) as baglanti:
         satir = baglanti.execute(sorgu, (int(ilan_id),)).fetchone()
     return dict(satir) if satir is not None else None
 
@@ -430,6 +508,7 @@ def ilanlari_filtrele(
     """Verilen kriterlere göre filtrelenmiş iş ilanlarını Pandas DataFrame olarak döndürür.
 
     Tüm metin filtreleri Türkçe büyük/küçük harf duyarsız çalışır.
+    Yetenek, zorunlu veya tercih edilen listede tam bir öğe olmalıdır.
     """
     kosullar: List[str] = []
     parametreler: List[Any] = []
@@ -449,12 +528,11 @@ def ilanlari_filtrele(
             parametreler.append(deger.strip())
 
     if yetenek and yetenek.strip():
-        aranan = f"%{_turkce_kucuk_harf(yetenek)}%"
         kosullar.append(
-            "(TR_LOWER(gereken_yetenekler) LIKE ? "
-            "OR TR_LOWER(COALESCE(tercih_edilen_yetenekler, '')) LIKE ?)"
+            "(BECERI_VAR(gereken_yetenekler, ?) "
+            "OR BECERI_VAR(tercih_edilen_yetenekler, ?))"
         )
-        parametreler.extend([aranan, aranan])
+        parametreler.extend([yetenek, yetenek])
 
     if maks_deneyim_yil is not None:
         kosullar.append("min_deneyim_yil <= ?")
@@ -465,7 +543,7 @@ def ilanlari_filtrele(
         sorgu += " WHERE " + " AND ".join(kosullar)
     sorgu += " ORDER BY id ASC"
 
-    with baglanti_olustur(db_yolu) as baglanti:
+    with closing(baglanti_olustur(db_yolu)) as baglanti:
         return pd.read_sql_query(sorgu, baglanti, params=parametreler)
 
 
@@ -482,7 +560,7 @@ def filtre_seceneklerini_getir(
         "departmanlar": "departman",
     }
     secenekler: Dict[str, List[str]] = {}
-    with baglanti_olustur(db_yolu) as baglanti:
+    with closing(baglanti_olustur(db_yolu)) as baglanti:
         for anahtar, sutun in alanlar.items():
             sorgu = f"SELECT DISTINCT {sutun} FROM is_ilanlari {aktif_kosulu} ORDER BY {sutun} ASC"
             satirlar = baglanti.execute(sorgu).fetchall()
