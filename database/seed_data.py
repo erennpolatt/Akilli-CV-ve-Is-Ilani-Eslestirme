@@ -999,7 +999,9 @@ _ESKI_ALANLAR = (
 )
 
 
-def _eski_ornegi_tamamla(db: sqlite3.Connection, satir: sqlite3.Row, ilan: Dict) -> None:
+def _eski_ornegi_tamamla(
+    db: sqlite3.Connection, satir: Dict[str, Any], ilan: Dict[str, Any]
+) -> None:
     """Yalnızca eski içeriği doğrulanan, altı kriteri de boş örnekleri zenginleştir."""
     if any(satir[alan] != ilan[alan] for alan in _ESKI_ALANLAR):
         return
@@ -1038,7 +1040,7 @@ def ornek_ilanlari_yukle(
                 eklenen += 1
             elif gecis and sira < _ESKI_ORNEK_SAYISI:
                 if len(kayitlar) == 1:
-                    _eski_ornegi_tamamla(db, kayitlar[0], ilan)
+                    _eski_ornegi_tamamla(db, dict(kayitlar[0]), ilan)
                 else:
                     logging.getLogger(__name__).warning(
                         "Birden fazla ilan eşleşti. Kriterler değiştirilmedi. %s / %s",
