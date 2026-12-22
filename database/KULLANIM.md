@@ -1,36 +1,51 @@
-# Veritabanı Modülü Kullanım Rehberi (`database`)
+# İş ilanı veritabanı
 
-Bu rehber, **Akıllı CV ve İş İlanı Eşleştirme** projesinde çalışan ekip arkadaşlarının (özellikle **Streamlit arayüzü** ve **eşleştirme motoru**) SQLite veritabanındaki çok sektörlü iş ilanlarına hızlı ve güvenli şekilde erişebilmesi için hazırlanmıştır.
+## 1. Kurulum ve eski dosyayı güncelleme
 
----
+Örneklerin kaynağı [seed_data.py](seed_data.py) içindeki `ORNEK_IS_ILANLARI` listesidir. 35 kayıt 11 departmanı temsil eder. Maaşlar ve gereksinimler demo içindir. Bunları doğrulanmış güncel ilanlar veya piyasa istatistiği olarak kullanmayın.
 
-## 1. Hızlı Başlangıç ve Boş Veritabanı Kontrolü
-
-Hazır veritabanı `data/is_ilanlari.db` içinde **11 farklı departmandan 35 gerçekçi Türkçe iş ilanı** ile birlikte gelir. Sıfırdan üretmek veya eksik örnek ilanları tamamlamak için:
+Proje kökünde Python ortamını etkinleştirin. Mevcut dosya varsa önce Streamlit ve DB Browser'ı kapatın, veritabanını proje dışında yedekleyin. Aşağıdaki komut yalnızca örnek ilanları içermesini istediğiniz dosya içindir. Varsayılan yol `data/is_ilanlari.db`.
 
 ```bash
 python -m database.seed_data
 ```
 
-### Streamlit Başlangıcında Güvenli Veritabanı Kontrolü (5. Kişi İçin)
+- **Yeni dosyada** 21 sütunlu tablo ve 35 örnek oluşur. Boş bir tablo için Python'dan yalnızca `veritabanini_olustur()` çağrılabilir.
+- **Eski dosyada** bu projede dağıtılan 15 ve 21 sütunlu tablolar yükseltilir. İlk sürümdeki 20 ilanın değişmemiş olanlarında altı yeni alan ilk geçişte tamamlanır. Daha önce eklenmiş özel ilanlar korunur. Başlık ve şirketi değişmiş bir örneğin orijinali ayrı ilan olarak yeniden eklenebilir.
+- **Tekrarlanan yüklemede** mevcut örnekler çoğalmaz. Silinen örnekler geri eklenir. Bir ilanı listeden çıkarmak için `aktif_mi = 0` kullanın. Çıktıdaki “atlanan” sayısı yeni satır eklenmeyen örnekleri kapsar.
+- **Özel yapıda veya geçersiz eski kayıtta** yükleme hata verir ve ilgili işlem geri alınır. Dosyayı silmeyin. İlk hatayı ve varsa özel tablo kurallarını yedek kopyada inceleyin. Birden çok eşleşme uyarısı alan satırlar elle kontrol edilmelidir.
 
-Uygulama açılışında veritabanı dosyasının eksik veya boş olma ihtimaline karşı şu kontrolü doğrudan kullanabilirsiniz:
+`PRAGMA user_version` başlangıçta 0'dır. Sürüm 1, eski yapının taşındığını ve örneklerin tamamlanmayı beklediğini gösterir. Sürüm 2 güncel yapıdır. `load_active_jobs()` var olan dosyayı salt okunur açar. Arayüz açılışı bu geçişi gerçekleştirmez.
+
+### Kurulumu kontrol etme
+
+DB Browser içindeki SQL sekmesinde şu sorguları çalıştırabilirsiniz.
+
+```sql
+PRAGMA user_version;
+PRAGMA integrity_check;
+SELECT count(*) AS ilan, count(DISTINCT departman) AS departman,
+       count(gereken_diller) AS dil_sarti, count(kritik_kriterler) AS kritik_kriter
+FROM is_ilanlari;
+```
+
+Yalnızca örnekleri içeren yeni bir dosyada beklenen sonuçlar sürüm `2`, bütünlük `ok` ve sırayla `35, 11, 28, 35`. Kendi ilanlarınız varsa sayılar farklı olabilir.
+
+### Uygulamadan okuma
 
 ```python
 import streamlit as st
 from database import VARSAYILAN_DB_YOLU, tum_ilanlari_getir
-from database.seed_data import ornek_ilanlari_yukle
 
-if not VARSAYILAN_DB_YOLU.exists():
-    ornek_ilanlari_yukle()
+if not VARSAYILAN_DB_YOLU.is_file():
+    st.warning("İlan veritabanı bulunamadı. Önce python -m database.seed_data çalıştırın.")
+    st.stop()
 
 ilanlar_df = tum_ilanlari_getir()
 if ilanlar_df.empty:
     st.warning("Veritabanında henüz aktif iş ilanı bulunmuyor.")
     st.stop()
 ```
-
----
 
 ## 2. Streamlit İlan Listeleme ve Şehir / Departman / Çalışma Biçimi Filtreleme
 
@@ -73,16 +88,14 @@ else:
     )
 
 # Tek bir ilanın tüm detaylarını okuma ve yardımcı dönüştürücüler:
-detay = id_ile_ilan_getir(21)
+detay = id_ile_ilan_getir(1)
 if detay:
     zorunlu_beceriler = yetenekleri_listele(detay["gereken_yetenekler"])
     sertifikalar = yetenekleri_listele(detay["gereken_sertifikalar"])
-    diller = dilleri_listele(detay["gereken_diller"])  # [{'dil': 'İngilizce', 'seviye': 'B2'}]
+    diller = dilleri_listele(detay["gereken_diller"])  # İlk örnekte İngilizce B1
 ```
 
-> **Not:** `ilanlari_filtrele` Türkçe büyük/küçük harf duyarsız çalışır (`"istanbul"` veya `"iş analizi"` yazıldığında `"İstanbul"` ve `"İş Analizi"` kayıtlarını bulur).
-
----
+Metin filtreleri Türkçe büyük ve küçük harf ayrımı yapmaz. Örneğin `istanbul` ile `İstanbul` eşleşir. **Beceri filtresi artık tam terim arar.** Zorunlu ve tercih edilen beceriler virgüllerden ayrılır, kenar boşlukları temizlenir ve küçük harfe dönüştürülür. Teknik adlarda I, İ, ı ve i aynı kabul edilir. `Java` araması yalnızca `JavaScript` olan ilanı getirmez. `R`, `REST API` içinde eşleşmez. `C++`, `C#` ve `.NET` noktalama işaretlerini korur. Bu örnek, filtre fonksiyonunun arayüze nasıl bağlanabileceğini gösterir.
 
 ## 3. Eşleştirme Motoru ile Doğrudan Entegrasyon (`database_integration.py`)
 
@@ -108,7 +121,7 @@ filtreli_sonuclar = rank_cv(cv_yolu.name, cv_yolu.read_bytes(), secili_ilanlar)
 
 ## 4. Yeni İlan Ekleme (6 Eşleştirme Kriteri Dahil)
 
-`ilan_ekle` geriye dönük uyumludur; yeni 6 kriter alanı opsiyoneldir. Verildiğinde otomatik doğrulanır:
+`ilan_ekle` altı isteğe bağlı kriteri doğrular. Bağlantı verilmezse yazma işlemini kendi yönetir. Hazır tabloya ait açık bir `baglanti` verilirse işlemi başlatma, onaylama, geri alma ve bağlantıyı kapatma sorumluluğu çağırandadır.
 
 ```python
 from database import ilan_ekle
@@ -162,3 +175,14 @@ yeni_id = ilan_ekle(
 | `gereken_diller` | `TEXT` | JSON listesi (`[{"dil": "İngilizce", "seviye": "B2"}]`) veya `NULL` |
 | `gereken_sertifikalar` | `TEXT` | Virgülle ayrılmış zorunlu sertifika/belge/ruhsatlar |
 | `kritik_kriterler` | `TEXT` | Mesleki baraj kriterleri (`zorunlu_beceriler`, `egitim_uyumu`, `deneyim_uyumu`, `dil_uyumu`, `sertifika_uyumu`) |
+
+## 6. Test ve tasarım kararları
+
+```bash
+python -m pytest -q tests/test_database.py tests/test_veritabani_gecis.py test_database_integration.py
+```
+
+[Geçiş testleri](../tests/test_veritabani_gecis.py) geçici dosyalarda çalışır. İlk 20 ilanın altı yeni alanını temiz kurulumla karşılaştırır, aynı adayı iki dosyada değerlendirir ve son ilanda hata olduğunda yapılan değişikliklerin geri alındığını doğrular.
+
+- [SQLite, beceri listeleri ve dil verisi](../docs/adr/DB-001-depolama.md)
+- [Geçiş, veri bütünlüğü ve geri alma](../docs/adr/DB-002-gecis.md)
